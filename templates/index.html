@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% if query %}{{ query }} · {% endif %}Site Lookup</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>&#128225;</text></svg>">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+
+{% macro field_row(f, value) -%}
+  <div class="row">
+    <dt>{{ f.label }}{% if f.column|trim|lower != f.label|lower %}<span class="src">{{ f.column }}</span>{% endif %}</dt>
+    <dd>{% if value %}<span class="{{ 'mono' if f.label in ('Site ID', 'Latitude', 'Longitude') else '' }}">{{ value }}</span>{% else %}<span class="blank">&mdash;</span>{% endif %}</dd>
+  </div>
+{%- endmacro %}
+
+<header class="topbar">
+  <div class="brand">
+    <span class="dot"></span>
+    <span class="brand-name">Site Index</span>
+  </div>
+  <div class="meta">
+    {% if data_name %}
+      <span class="file">{{ data_name }}</span>
+      <span class="pill">{{ "{:,}".format(unique) }} sites</span>
+      {% if total != unique %}<span class="pill">{{ "{:,}".format(total) }} rows</span>{% endif %}
+      <form method="post" action="/upload" enctype="multipart/form-data" class="swap">
+        <label class="chip upload-chip">
+          Replace file
+          <input type="file" name="file" accept=".xlsx,.xlsm,.xlsb,.xls,.csv" onchange="this.form.submit()">
+        </label>
+      </form>
+    {% endif %}
+  </div>
+</header>
+
+<main class="shell">
+
+  <section class="hero">
+    <h1>Find a site</h1>
+    <p class="sub">Type a Site ID to pull up its record. Add field names to narrow the result &mdash; <em>4020 engineer</em>, <em>4020 latitude longitude</em>.</p>
+
+    <form class="search" method="get" action="/" autocomplete="off">
+      <div class="search-main">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="q" name="q" value="{{ query }}" placeholder="Site ID &mdash; e.g. 4020" autofocus
+               inputmode="search" aria-label="Site ID">
+      </div>
+      <div class="search-fields">
+        <input name="fields" value="{{ fields }}" placeholder="Only these fields (optional): engineer, latitude" aria-label="Fields to show">
+      </div>
+      <button type="submit">Look up</button>
+    </form>
+
+    {% if fields_available %}
+    <div class="chips" aria-label="Available fields">
+      {% for f in fields_available[:14] %}
+        <a class="chip" href="/?q={{ query|urlencode }}&amp;fields={{ f|urlencode }}">{{ f }}</a>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </section>
+
+  {% if error %}
+    <div class="notice">
+      <h2>No data file yet</h2>
+      <p>{{ error }}</p>
+      {% if upload_error %}<p class="warn">{{ upload_error }}</p>{% endif %}
+      <form class="dropzone" method="post" action="/upload" enctype="multipart/form-data">
+        <label for="file">Choose your Excel workbook</label>
+        <input id="file" type="file" name="file" accept=".xlsx,.xlsm,.xlsb,.xls,.csv" required>
+        <button type="submit">Load database</button>
+        <p class="hint">The file stays on this machine. Columns are detected automatically.</p>
+      </form>
+    </div>
+  {% endif %}
+
+  {% if result %}
+    {% if result.status == "none" %}
+      <div class="notice">
+        <h2>{{ result.message }}</h2>
+        {% if result.suggestions %}
+          <p>Did you mean:</p>
+          <div class="chips">
+            {% for s in result.suggestions %}
+              <a class="chip strong" href="/?q={{ s|urlencode }}{% if fields %}&amp;fields={{ fields|urlencode }}{% endif %}">{{ s }}</a>
+            {% endfor %}
+          </div>
+        {% endif %}
+      </div>
+
+    {% elif result.status == "multi" %}
+      <div class="notice">
+        <h2>{{ result.message }}</h2>
+        <div class="result-grid">
+          {% for r in result.records %}
+            <a class="mini" href="/?q={{ r.site_id|urlencode }}{% if fields %}&amp;fields={{ fields|urlencode }}{% endif %}">
+              <span class="mini-id">{{ r.site_id }}</span>
+              <span class="mini-name">{{ r.get('site_name') or r.get('address') or '—' }}</span>
+              <span class="mini-foot">
+                {{ r.get('engineer') or 'No engineer' }}
+                {% if r.get('status') %} &middot; {{ r.get('status') }}{% endif %}
+              </span>
+            </a>
+          {% endfor %}
+        </div>
+      </div>
+
+    {% elif result.records %}
+      {% for r in result.records %}
+      {% set show_map = r.shows_coords(result.fields_shown) %}
+      <article class="record">
+        <div class="record-head">
+          <div>
+            <div class="eyebrow">Site ID</div>
+            <h2 class="site-id">{{ r.site_id }}</h2>
+            {% if r.get('site_name') %}<p class="site-name">{{ r.get('site_name') }}</p>{% endif %}
+          </div>
+          <div class="record-tools">
+            <span class="source">{{ r.sheet }} &middot; row {{ r.row }}</span>
+            <button class="ghost" type="button" data-copy>Copy</button>
+          </div>
+        </div>
+
+        {% set rows = r.select(result.fields_shown) %}
+        <div class="record-body {% if show_map %}with-map{% endif %}">
+          <div class="fields">
+            <dl class="details">
+              {% for f, value in rows[:12] %}{{ field_row(f, value) }}{% endfor %}
+            </dl>
+            {% if rows|length > 12 %}
+            <details class="more">
+              <summary>{{ rows|length - 12 }} more fields</summary>
+              <dl class="details">
+                {% for f, value in rows[12:] %}{{ field_row(f, value) }}{% endfor %}
+              </dl>
+            </details>
+            {% endif %}
+          </div>
+
+          {% if show_map %}
+          <aside class="mapcol">
+          <div class="mapcard">
+            <div class="eyebrow">Coordinates</div>
+            <p class="coords mono">{{ r.latitude }}, {{ r.longitude }}</p>
+            <div class="mapframe">
+              <iframe title="Map of site {{ r.site_id }}" src="{{ r.map_embed_url() }}" loading="lazy" referrerpolicy="no-referrer"></iframe>
+            </div>
+            <a class="maplink" href="{{ r.map_url() }}" target="_blank" rel="noopener">Open in Google Maps &#8599;</a>
+          </div>
+          </aside>
+          {% endif %}
+        </div>
+      </article>
+      {% endfor %}
+
+      {% if result.fields_shown %}
+        <p class="footnote">Showing {{ result.fields_shown|length }} field filter{{ '' if result.fields_shown|length == 1 else 's' }}:
+          <strong>{{ fields if fields else result.fields_shown|join(', ') }}</strong> &middot;
+          <a href="/?q={{ query|urlencode }}">show everything</a></p>
+      {% endif %}
+    {% endif %}
+  {% elif not error %}
+    <div class="empty">
+      <p>Start with a Site ID. Results show that site only.</p>
+    </div>
+  {% endif %}
+
+</main>
+
+<footer class="foot">
+  <span>Read-only lookup &middot; your file stays on this machine</span>
+  <span>API: <code>/api/site/4020</code></span>
+</footer>
+
+<script>
+  document.addEventListener('keydown', function (e) {
+    if (e.key === '/' && document.activeElement !== document.getElementById('q')) {
+      e.preventDefault();
+      document.getElementById('q').focus();
+    }
+  });
+  document.querySelectorAll('[data-copy]').forEach(function (btn) {
+    btn.addEventListener('click', async function () {
+      var card = btn.closest('.record');
+      var text = Array.from(card.querySelectorAll('.row')).map(function (r) {
+        return r.querySelector('dt').textContent.trim() + ': ' + r.querySelector('dd').textContent.trim();
+      }).join('\n');
+      try {
+        await navigator.clipboard.writeText(text);
+        btn.textContent = 'Copied';
+        setTimeout(function () { btn.textContent = 'Copy'; }, 1500);
+      } catch (err) { btn.textContent = 'Ctrl+C'; }
+    });
+  });
+</script>
+</body>
+</html>
